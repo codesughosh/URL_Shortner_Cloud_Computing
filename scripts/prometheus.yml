@@ -1,0 +1,8 @@
+global:
+  scrape_interval: 5s      # fast, so the demo graphs move visibly
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: url-shortener
+    static_configs:
+      - targets: ["app:8000"]

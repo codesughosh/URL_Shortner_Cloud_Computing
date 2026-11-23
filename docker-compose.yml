@@ -1,0 +1,47 @@
+# Local development stack: the app plus a full Prometheus + Grafana pair.
+# Lets you build the Grafana dashboard before Kubernetes is involved.
+#
+#   docker compose up --build
+#   app        -> http://localhost:8000
+#   prometheus -> http://localhost:9090
+#   grafana    -> http://localhost:3000   (admin / admin)
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        APP_VERSION: local
+    ports:
+      - "8000:8000"
+    environment:
+      BASE_URL: http://localhost:8000
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).status==200 else 1)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./scripts/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - app
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./scripts/grafana-datasource.yml:/etc/grafana/provisioning/datasources/ds.yml:ro
+      - ./scripts/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/db.yml:ro
+      - ./grafana:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus

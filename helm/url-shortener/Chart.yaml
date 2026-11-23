@@ -1,0 +1,10 @@
+apiVersion: v2
+name: url-shortener
+description: A URL shortener demonstrating an end-to-end GitOps CI/CD pipeline
+type: application
+
+# version      -- the chart's own version, bumped when templates change
+# appVersion   -- informational; the real deployed version is image.tag,
+#                 which CI rewrites on every merge to main
+version: 0.1.0
+appVersion: "1.0.0"

@@ -1,0 +1,47 @@
+# ArgoCD Application: the link between the config repo and the cluster.
+#
+# Apply once:  kubectl apply -n argocd -f argocd/application.yaml
+#
+# After this, nothing deploys by hand. CI writes a new image tag to the config
+# repo, ArgoCD notices within ~3 minutes (or instantly via `argocd app sync`),
+# and reconciles the cluster.
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: url-shortener
+  namespace: argocd
+  finalizers:
+    # Deleting the Application also removes the resources it created.
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  source:
+    # <-- your CONFIG repo, not the app repo
+    repoURL: https://github.com/codesughosh/URL_Shortner_Cloud_Computing-config.git
+    targetRevision: main
+    path: helm/url-shortener
+    helm:
+      valueFiles:
+        - values.yaml
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: url-shortener
+
+  syncPolicy:
+    automated:
+      # Revert anything changed by hand in the cluster. This is what makes
+      # `kubectl delete pod` (or `kubectl scale`) snap back during the demo.
+      selfHeal: true
+      # Remove resources deleted from Git.
+      prune: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 2m

@@ -1,0 +1,72 @@
+# ---------------------------------------------------------------------------
+# This file is the deployment's source of truth.
+#
+# `image.tag` is rewritten by the CI pipeline on every merge to main. ArgoCD
+# watches this file and reconciles the cluster to match it. To roll back a bad
+# deploy, revert the commit that changed this line -- nothing else.
+# ---------------------------------------------------------------------------
+
+replicaCount: 2            # >1 so rolling updates are actually observable
+
+image:
+  repository: ghcr.io/codesughosh/url_shortner_cloud_computing
+  tag: "latest"                             # <-- CI rewrites this line
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8000
+
+# Application config, rendered into a ConfigMap. Changing a value here rolls
+# the pods without rebuilding the image -- worth demonstrating.
+config:
+  baseUrl: "http://url-shortener.local"
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# Zero-downtime rollout: never drop below the current replica count, and add
+# at most one new pod at a time.
+strategy:
+  maxSurge: 1
+  maxUnavailable: 0
+
+probes:
+  liveness:
+    initialDelaySeconds: 5
+    periodSeconds: 10
+  readiness:
+    initialDelaySeconds: 2
+    periodSeconds: 5
+
+# Set to true once kube-prometheus-stack is installed in the cluster.
+serviceMonitor:
+  enabled: false
+  interval: 15s
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+ingress:
+  enabled: false
+  className: ""
+  host: url-shortener.local
+  annotations: {}
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

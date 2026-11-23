@@ -1,0 +1,19 @@
+# Normalise line endings. Without this, Git checks files out with CRLF on
+# Windows and shell scripts fail inside Linux containers and CI runners
+# with "bad interpreter: /usr/bin/env bash^M".
+* text=auto eol=lf
+
+# Scripts and configs that MUST be LF wherever they are checked out.
+*.sh      text eol=lf
+Dockerfile text eol=lf
+*.yml     text eol=lf
+*.yaml    text eol=lf
+*.py      text eol=lf
+
+# PowerShell is happier with CRLF on Windows.
+*.ps1     text eol=crlf
+
+# Never touch binaries.
+*.png     binary
+*.jpg     binary
+*.ico     binary

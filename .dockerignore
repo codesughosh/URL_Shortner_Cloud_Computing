@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.git/
+.github/
+helm/
+argocd/
+grafana/
+scripts/
+tests/
+*.md
+.gitignore
+docker-compose.yml
