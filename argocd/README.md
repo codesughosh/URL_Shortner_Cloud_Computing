@@ -4,9 +4,21 @@
 
 ```bash
 kubectl create namespace argocd
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
-kubectl wait --for=condition=available --timeout=300s -n argocd deployment/argocd-server
+kubectl apply -n argocd --server-side --force-conflicts   -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+kubectl wait --for=condition=available --timeout=600s -n argocd   deployment/argocd-server deployment/argocd-repo-server
 ```
+
+> **`--server-side` is required, not optional.** A plain `kubectl apply` fails
+> with:
+>
+> ```
+> The CustomResourceDefinition "applicationsets.argoproj.io" is invalid:
+> metadata.annotations: Too long: may not be more than 262144 bytes
+> ```
+>
+> Client-side apply stores the whole manifest in an annotation, and the
+> ApplicationSet CRD is larger than the 256KB limit. Server-side apply does not
+> use that annotation. Most ArgoCD tutorials still show the old command.
 
 ## 2. Get the admin password
 

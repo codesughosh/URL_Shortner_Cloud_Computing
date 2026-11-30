@@ -171,8 +171,14 @@ minikube start --cpus=2 --memory=4096
 ```
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
 helm repo update
-helm install prometheus prometheus-community/kube-prometheus-stack --namespace monitoring --create-namespace
+helm install prometheus prometheus-community/kube-prometheus-stack --namespace monitoring --create-namespace -f scripts/monitoring-values.yaml
 ```
+
+The `-f scripts/monitoring-values.yaml` matters. The chart's defaults assume a
+real multi-node cluster and will not fit alongside the app and ArgoCD in a 4GB
+Minikube. That file disables Alertmanager, caps retention at 2h, sets modest
+resource requests, and turns off the control-plane scrape targets that do not
+resolve on Minikube (they otherwise sit permanently red in Status → Targets).
 
 Then set `serviceMonitor.enabled: true` in the config repo's `values.yaml`.
 
@@ -325,6 +331,11 @@ ArgoCD deploys the previous image within seconds. No cluster access needed.
 | Symptom | Cause | Fix |
 | ------- | ----- | --- |
 | `deploy` job: 403 on push | PAT lacks Contents: write | Re-issue the fine-grained PAT |
+| ArgoCD install: CRD "Too long" error | Client-side apply hits the 256KB annotation limit | Use `kubectl apply --server-side --force-conflicts` |
+| Grafana panels empty despite ServiceMonitor | Prometheus only watches ServiceMonitors with its own release label | Set `serviceMonitorSelectorNilUsesHelmValues: false` (see `scripts/monitoring-values.yaml`) |
+| Shell scripts fail in CI with `bad interpreter: ...^M` | Git checked them out with CRLF | `.gitattributes` forces LF (already included) |
+| GHCR push fails: `invalid reference format` | Repo name has uppercase; image names must be lowercase | Workflow lowercases it via `${REPO,,}` |
+| C: fills up over weeks of cluster rebuilds | WSL's vhdx grows and never shrinks | Move the disk (Docker Desktop → Settings → Resources → Advanced) |
 | ArgoCD stuck `OutOfSync` | Cannot read a private repo | Register repo credentials (see `argocd/README.md`) |
 | Pods `ImagePullBackOff` | GHCR package is private | Make the package public, or add an `imagePullSecret` |
 | Grafana panels empty | Prometheus is not scraping | Check Status → Targets; confirm `serviceMonitor.enabled: true` |

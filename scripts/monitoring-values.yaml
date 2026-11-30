@@ -1,0 +1,92 @@
+# Lean values for kube-prometheus-stack on a laptop-sized Minikube cluster.
+#
+#   helm install prometheus prometheus-community/kube-prometheus-stack \
+#     --namespace monitoring --create-namespace \
+#     -f scripts/monitoring-values.yaml
+#
+# The chart's defaults assume a real multi-node cluster and will not fit
+# alongside the app and ArgoCD in 4GB. This trims it to what the demo needs:
+# scrape metrics, store them briefly, draw graphs.
+
+# Alertmanager is not part of the demo -- nothing is alerting anywhere.
+alertmanager:
+  enabled: false
+
+# Scrape the app often so the dashboard moves visibly while presenting.
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 10s
+    evaluationInterval: 10s
+    # Two hours is ample for a live demo and keeps the data directory small.
+    retention: 2h
+    retentionSize: 1GB
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        memory: 1Gi
+    # Watch ServiceMonitors in every namespace, not only those carrying the
+    # chart's own release label. Without this the app's ServiceMonitor in the
+    # url-shortener namespace is silently ignored -- a classic "why are my
+    # panels empty" trap.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+
+grafana:
+  adminPassword: admin
+  defaultDashboardsEnabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  # Make the app dashboard appear automatically instead of importing by hand.
+  # Create the ConfigMap first:
+  #   kubectl -n monitoring create configmap url-shortener-dashboard \
+  #     --from-file=grafana/url-shortener-dashboard.json
+  #   kubectl -n monitoring label configmap url-shortener-dashboard \
+  #     grafana_dashboard=1
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: ALL
+
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
+kubeStateMetrics:
+  enabled: true
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+
+nodeExporter:
+  enabled: true
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+
+# Control-plane scrape targets that do not resolve on Minikube. Leaving these
+# on produces permanently red targets in Prometheus, which looks broken when
+# an examiner clicks Status -> Targets.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
