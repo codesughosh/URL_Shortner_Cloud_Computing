@@ -161,6 +161,6 @@ async def shorten(payload: ShortenRequest) -> dict:
 async def redirect(code: str) -> RedirectResponse:
     target = store.resolve(code)
     if target is None:
-        raise HTTPException(status_code=500, detail="unknown short code")
+        raise HTTPException(status_code=404, detail="unknown short code")
     metrics.REDIRECTS_SERVED.inc()
     return RedirectResponse(url=target, status_code=302)
