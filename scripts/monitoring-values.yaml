@@ -40,9 +40,12 @@ grafana:
   resources:
     requests:
       cpu: 50m
-      memory: 128Mi
-    limits:
       memory: 256Mi
+    limits:
+      # Grafana 11 is OOMKilled at 256Mi -- it loads every provisioned
+      # dashboard into memory at startup and the bundled Kubernetes
+      # dashboards alone push it past that. 512Mi is the practical floor.
+      memory: 512Mi
   # Make the app dashboard appear automatically instead of importing by hand.
   # Create the ConfigMap first:
   #   kubectl -n monitoring create configmap url-shortener-dashboard \
