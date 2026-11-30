@@ -1,12 +1,4 @@
-"""URL shortener API.
-
-Endpoints:
-    GET  /          -- minimal HTML page, handy during a live demo
-    POST /shorten   -- {"url": "..."} -> {"code": "...", "short_url": "..."}
-    GET  /{code}    -- 302 redirect to the original URL
-    GET  /health    -- liveness/readiness probe target
-    GET  /metrics   -- Prometheus scrape target
-"""
+"""URL shortener API."""
 
 import os
 import time
@@ -25,7 +17,6 @@ BASE_URL = os.getenv("BASE_URL", "http://localhost:8000")
 
 app = FastAPI(
     title="URL Shortener",
-    description="A small URL shortener built to demonstrate a full CI/CD pipeline.",
     version=APP_VERSION,
 )
 
@@ -35,7 +26,6 @@ class ShortenRequest(BaseModel):
 
 
 def _is_valid_url(candidate: str) -> bool:
-    """Accept only absolute http(s) URLs with a hostname."""
     try:
         parsed = urlparse(candidate)
     except ValueError:
@@ -45,12 +35,8 @@ def _is_valid_url(candidate: str) -> bool:
 
 @app.middleware("http")
 async def record_metrics(request: Request, call_next):
-    """Time every request and record it against a low-cardinality label.
-
-    The endpoint label uses the route *template* (e.g. "/{code}") rather than
-    the raw path, so a million short codes do not become a million Prometheus
-    time series.
-    """
+    # Label by route template, not raw path, so short codes don't each
+    # become their own Prometheus time series.
     start = time.perf_counter()
     response = await call_next(request)
     elapsed = time.perf_counter() - start
@@ -73,7 +59,6 @@ async def record_metrics(request: Request, call_next):
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 async def index() -> HTMLResponse:
-    """A deliberately plain page so the demo has something visual."""
     return HTMLResponse(
         """<!doctype html>
 <html lang="en">
@@ -129,7 +114,6 @@ async def index() -> HTMLResponse:
 
 @app.get("/health", include_in_schema=False)
 async def health() -> JSONResponse:
-    """Liveness and readiness probe. Cheap on purpose -- no I/O."""
     return JSONResponse(
         {"status": "ok", "version": APP_VERSION, "urls_stored": store.count()}
     )
@@ -143,7 +127,6 @@ async def prometheus_metrics() -> Response:
 
 @app.post("/shorten", status_code=201)
 async def shorten(payload: ShortenRequest) -> dict:
-    """Create (or return the existing) short code for a URL."""
     if not _is_valid_url(payload.url):
         raise HTTPException(
             status_code=400,
@@ -155,8 +138,7 @@ async def shorten(payload: ShortenRequest) -> dict:
     return {"code": code, "short_url": f"{BASE_URL}/{code}", "url": payload.url}
 
 
-# Declared last: a catch-all path parameter would otherwise shadow the
-# fixed routes above.
+# Must stay last -- this catch-all would shadow the routes above.
 @app.get("/{code}", include_in_schema=False)
 async def redirect(code: str) -> RedirectResponse:
     target = store.resolve(code)
