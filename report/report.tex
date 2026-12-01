@@ -1,0 +1,881 @@
+% =====================================================================
+%  URL Shortener - Cloud Native Delivery Pipeline
+%  Project report
+%
+%  Build:  pdflatex report.tex   (run twice so the contents page fills in)
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{palatino}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tikz}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric}
+
+% ---------------------------------------------------------------- colours
+\definecolor{navy}{HTML}{14365C}
+\definecolor{midblue}{HTML}{2E6DA4}
+\definecolor{paleblue}{HTML}{EEF4FA}
+\definecolor{edge}{HTML}{D7E3F0}
+\definecolor{muted}{HTML}{5A6B7B}
+\definecolor{codebg}{HTML}{F6F8FA}
+
+\hypersetup{colorlinks=false}
+
+% ---------------------------------------------------------------- headings
+\titleformat{\section}{\color{navy}\Large\bfseries}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\color{navy}\large\bfseries}{\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}{\color{midblue}\normalsize\bfseries}{\thesubsubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{18pt}{8pt}
+\titlespacing*{\subsection}{0pt}{14pt}{6pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+\fancyhead[L]{\small\color{muted}URL Shortener --- Cloud Native Delivery Pipeline}
+\fancyhead[R]{\small\color{muted}\thepage}
+
+% ---------------------------------------------------------------- listings
+\lstdefinestyle{plain}{
+  backgroundcolor=\color{codebg},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{navy}\bfseries,
+  commentstyle=\color{muted}\itshape,
+  stringstyle=\color{midblue},
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{edge},
+  framesep=5pt,
+  xleftmargin=4pt,
+  showstringspaces=false,
+  captionpos=b,
+}
+\lstset{style=plain}
+
+\newcommand{\term}[1]{\textcolor{navy}{\textbf{#1}}}
+
+% =====================================================================
+\begin{document}
+
+% ---------------------------------------------------------------- title
+\begin{titlepage}
+\centering
+\vspace*{2.5cm}
+
+{\color{navy}\rule{\textwidth}{1.2pt}}
+\vspace{0.8cm}
+
+{\Huge\bfseries\color{navy} Building and Shipping a\\[0.25cm] Cloud Native Service\par}
+\vspace{0.6cm}
+{\Large A URL shortener delivered through an automated\\[0.15cm] GitOps pipeline\par}
+
+\vspace{0.6cm}
+{\color{navy}\rule{\textwidth}{1.2pt}}
+
+\vspace{2.5cm}
+{\large\textbf{Sughosh Kulkarni}\par}
+\vspace{0.3cm}
+{\large Cloud Computing --- Final Year Project\par}
+
+\vspace{3cm}
+\begin{minipage}{0.82\textwidth}
+\color{muted}\small
+\textbf{Abstract.}\ \ This report documents the design, implementation and
+evaluation of a complete cloud native delivery pipeline. A deliberately small
+URL shortening service, written in Python, serves as the payload; the substance
+of the work is the automated path that carries a commit from a developer's
+machine into a running Kubernetes cluster without any manual intervention. Ten
+tools are used --- FastAPI, pytest, Docker, GitHub Actions, GitHub Container
+Registry, Kubernetes, Helm, ArgoCD, Prometheus and Grafana --- and each is
+justified against a specific failure mode of manual deployment. The system is
+validated by deliberately pushing a defective commit and demonstrating that the
+pipeline prevents it from reaching production, then pushing a correction and
+observing an unattended deployment. The resulting pipeline requires no cluster
+credentials at any stage and completes a full deployment in approximately
+ninety seconds.
+\end{minipage}
+
+\vfill
+{\small\color{muted}\today\par}
+\end{titlepage}
+
+% ---------------------------------------------------------------- contents
+{\small\tableofcontents}
+\thispagestyle{fancy}
+\newpage
+
+% =====================================================================
+\section{Introduction}
+
+\subsection{Motivation}
+
+Writing software is only the first half of delivering it. The second half ---
+getting that software onto a server, repeatably, safely, and in a way that can
+be undone --- is where most of the operational risk in a modern system lives.
+A codebase can be well tested and still be deployed by someone running a
+command from a laptop at the end of a long day, with no record of what was
+deployed or how to undo it.
+
+This project was undertaken to build and demonstrate the alternative: a system
+in which deployment is a consequence of committing code, not a separate human
+activity. The application itself was kept intentionally small so that attention
+could remain on the delivery mechanism rather than on business logic.
+
+\subsection{Problem statement}
+
+Four specific failure modes of manual deployment were identified at the outset,
+and each tool in the final system addresses at least one of them.
+
+\begin{enumerate}[leftmargin=*,itemsep=4pt]
+  \item \term{Deployment is fragile and undocumented.} When a release is
+        performed by hand, the exact sequence of steps lives in one person's
+        memory. Nobody can state with certainty which version of the code is
+        currently serving traffic.
+  \item \term{Defective code can reach users.} Without an automated gate, a
+        failing test is only caught if somebody chooses to look at the test
+        output before deploying.
+  \item \term{There is no history of change.} If a service begins failing, there
+        is no authoritative record of what changed and when, and therefore no
+        reliable way to return to a known good state.
+  \item \term{There is no visibility after release.} Once the software is
+        running, the question ``is it healthy?'' is answered by opening the site
+        and forming an impression, rather than by measurement.
+\end{enumerate}
+
+\subsection{Objectives}
+
+\begin{enumerate}[leftmargin=*,itemsep=3pt]
+  \item Build a web API with meaningful automated tests and an enforced
+        coverage threshold.
+  \item Package that API as a container image that behaves identically in
+        every environment.
+  \item Construct a continuous integration pipeline that tests, builds and
+        publishes on every push.
+  \item Provision a Kubernetes cluster and describe the deployment
+        declaratively using Helm.
+  \item Configure continuous delivery so that the cluster converges on the
+        state recorded in version control, without being pushed to.
+  \item Instrument the application and present its behaviour on a dashboard.
+  \item Demonstrate, by deliberate failure, that the pipeline enforces what it
+        claims to enforce.
+\end{enumerate}
+
+\subsection{Scope and limitations}
+
+The project is a working demonstration, not a production service. It runs on a
+single-node local cluster. The application stores data in memory rather than in
+a database, and transport security, authentication and rate limiting are out of
+scope. These limitations are revisited honestly in Section~\ref{sec:limitations},
+because understanding where a system stops being adequate is part of
+understanding the system.
+
+% =====================================================================
+\newpage
+\section{Background}
+
+\subsection{From DevOps to continuous delivery}
+
+\term{DevOps} describes a set of practices that shorten the distance between
+writing code and operating it, chiefly by automating the steps between the two.
+\term{Continuous Integration} (CI) is the practice of merging work frequently
+and verifying each merge automatically. \term{Continuous Delivery} (CD) extends
+this so that any verified build is automatically releasable.
+
+The crucial property of both is that verification is performed by a machine on
+every change. A test suite that is run when someone remembers is not a gate; it
+is a suggestion.
+
+\subsection{Containers and orchestration}
+
+A \term{container} packages an application together with its dependencies and
+runtime, so that the unit that was tested is the unit that runs. This removes
+an entire class of defect caused by environmental difference.
+
+Running containers at any scale introduces new questions --- what restarts a
+crashed process, what replaces a failed machine, how is traffic distributed ---
+and \term{Kubernetes} exists to answer them. Kubernetes is \emph{declarative}:
+the operator describes the desired end state, and a set of controllers works
+continuously to make reality match that description. This distinction between
+declaring intent and issuing instructions underpins the rest of this report.
+
+\subsection{GitOps}
+\label{sec:gitops}
+
+\term{GitOps} applies the same declarative principle to deployment itself. The
+desired state of the cluster is stored in a Git repository, and an agent running
+inside the cluster continuously compares that repository against reality and
+reconciles any difference.
+
+The distinction from conventional CD is the direction of travel. In a
+\emph{push} model, the CI system holds credentials for the cluster and issues
+commands to it. In a \emph{pull} model, the CI system has no cluster access at
+all; its final act is a commit, and the cluster pulls. The consequences are
+substantial:
+
+\begin{itemize}[leftmargin=*,itemsep=3pt]
+  \item the CI system holds no cluster credentials, so none can be leaked from it;
+  \item the Git history of the configuration repository \emph{is} the
+        deployment history, with authorship and timestamps;
+  \item rollback is a revert, performed through the same review process as any
+        other change;
+  \item any manual change made directly to the cluster is detected and undone,
+        so the running system cannot silently diverge from its description.
+\end{itemize}
+
+This project adopts the pull model, and Section~\ref{sec:argocd} describes its
+implementation.
+
+\subsection{Observability}
+
+A deployed service that cannot be measured cannot be reasoned about. The
+\term{RED method} proposes three signals sufficient to characterise the health
+of a request-driven service: the \textbf{R}ate of requests, the proportion that
+are \textbf{E}rrors, and the \textbf{D}uration of each. These three are what the
+dashboard in this project presents.
+
+% =====================================================================
+\newpage
+\section{System architecture}
+
+\subsection{Overview}
+
+The system is a chain of seven stages. A developer performs exactly one action
+--- a push --- and every subsequent stage is automatic.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  node distance=3mm,
+  box/.style={draw=edge, fill=paleblue, rounded corners=2pt, text width=20mm,
+              align=center, minimum height=11mm, font=\footnotesize},
+  dark/.style={box, fill=navy, text=white, draw=navy},
+  arr/.style={-{Stealth[length=2mm]}, draw=midblue, thick}
+]
+\node[dark] (a) {\textbf{Commit}\\\scriptsize git push};
+\node[box, right=of a] (b) {\textbf{Test}\\\scriptsize pytest};
+\node[box, right=of b] (c) {\textbf{Build}\\\scriptsize Docker};
+\node[box, right=of c] (d) {\textbf{Registry}\\\scriptsize GHCR};
+\node[box, below=7mm of d] (e) {\textbf{Git write}\\\scriptsize config repo};
+\node[box, left=of e] (f) {\textbf{Deploy}\\\scriptsize ArgoCD};
+\node[box, left=of f] (g) {\textbf{Observe}\\\scriptsize Prometheus};
+
+\draw[arr] (a) -- (b);
+\draw[arr] (b) -- (c);
+\draw[arr] (c) -- (d);
+\draw[arr] (d) -- (e);
+\draw[arr] (e) -- (f);
+\draw[arr] (f) -- (g);
+\end{tikzpicture}
+\caption{The delivery chain. The transition from \emph{Git write} to
+\emph{Deploy} is a pull performed by the cluster, not a push performed by the
+pipeline.}
+\end{figure}
+
+\subsection{The two-repository split}
+
+The most consequential architectural decision in the project is the separation
+of code from configuration into two repositories.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+& \textbf{Application repository} & \textbf{Configuration repository} \\
+\midrule
+Contains      & Source, tests, Dockerfile, workflow & Helm chart and values \\
+Changed by    & The developer                        & The pipeline, automatically \\
+Answers       & ``What does it do?''                 & ``What is running?'' \\
+Read by       & GitHub Actions                       & ArgoCD \\
+\bottomrule
+\end{tabular}
+\caption{Responsibilities of the two repositories.}
+\end{table}
+
+The pipeline's final step writes a single line into the configuration
+repository: the new image tag. That commit is the handover between integration
+and delivery, and it is the only connection between them.
+
+\subsection{Request path}
+
+Within the cluster, a request reaches the application through a Service, which
+provides a stable address in front of two interchangeable replicas. Each replica
+exposes a health endpoint used by Kubernetes probes and a metrics endpoint
+scraped by Prometheus.
+
+% =====================================================================
+\newpage
+\section{Technology stack}
+
+Each tool below is presented in the same form: what it does in general, and
+precisely how it is used in this project.
+
+\subsection{FastAPI --- the application framework}
+
+\textbf{What it does.} FastAPI is a Python web framework that maps functions to
+HTTP endpoints. It validates request bodies against declared schemas, returning
+a structured error before application code executes, and generates interactive
+API documentation from the same declarations.
+
+\textbf{How it is used.} The service exposes five endpoints: creating a short
+code, following one, a health check, a metrics endpoint, and a small HTML page
+used during demonstration. A Pydantic model rejects malformed request bodies.
+An asynchronous middleware records the duration and outcome of every request so
+that Prometheus has data to collect.
+
+One design decision is worth noting. Short codes are derived deterministically
+from a SHA-256 hash of the URL rather than from a counter. Shortening the same
+URL twice therefore returns the same code, which makes the operation idempotent
+and makes the corresponding test deterministic.
+
+\subsection{pytest --- the quality gate}
+
+\textbf{What it does.} pytest discovers and executes tests, reporting success or
+failure as a process exit code that automation can act upon. With the coverage
+plugin it measures which lines of the codebase the tests actually execute, and
+can fail the run if that proportion falls below a threshold.
+
+\textbf{How it is used.} Six tests cover the behaviours that matter: that
+shortening returns a usable code, that it is idempotent, that a valid code
+redirects, that an unknown code returns 404, that malformed input returns 400,
+and that the health and metrics endpoints respond correctly. Measured coverage
+is 95\%, against an enforced floor of 80\%. These tests run first in the
+pipeline; nothing downstream executes if they fail.
+
+\subsection{Docker --- packaging}
+
+\textbf{What it does.} Docker builds an image containing an application together
+with its runtime and dependencies, and runs that image in an isolated container.
+Because the image is immutable, the artefact that was tested is bit-for-bit the
+artefact that runs.
+
+\textbf{How it is used.} The image is produced by a multi-stage build: the first
+stage installs dependencies into a virtual environment, and the second copies
+only that environment into a minimal runtime image, so compilers and build
+tooling never reach production. The container runs as an unprivileged user with
+a read-only root filesystem and all Linux capabilities dropped. A
+\texttt{HEALTHCHECK} instruction allows the container runtime itself to
+determine liveness.
+
+\subsection{GitHub Actions --- continuous integration}
+
+\textbf{What it does.} GitHub Actions executes a declared workflow on repository
+events. Each job runs on a freshly provisioned machine, which makes results
+reproducible and prevents state leaking between runs.
+
+\textbf{How it is used.} The workflow declares three jobs chained by
+dependency:
+
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item \texttt{test} --- runs pytest with the coverage gate;
+  \item \texttt{build} --- builds the image and pushes it, but only if
+        \texttt{test} succeeded;
+  \item \texttt{deploy} --- commits the new image tag to the configuration
+        repository, but only if \texttt{build} succeeded.
+\end{enumerate}
+
+Images are tagged with the seven-character commit hash and never with
+\texttt{latest}. Two distinct benefits follow: a mutable tag would give ArgoCD
+nothing to detect, and a fixed tag allows the running service to report exactly
+which commit produced it.
+
+\begin{lstlisting}[caption={Deriving an immutable tag. The repository name is
+lowercased because container registries reject capital letters.}]
+- name: Derive image tag and name
+  id: meta
+  env:
+    REPO: ${{ github.repository }}
+  run: |
+    echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+    echo "image=${REPO,,}"            >> "$GITHUB_OUTPUT"
+\end{lstlisting}
+
+\subsection{GitHub Container Registry --- artefact storage}
+
+\textbf{What it does.} A container registry stores built images and serves them
+on request, retaining every published version and controlling who may push and
+pull.
+
+\textbf{How it is used.} The pipeline pushes; the cluster pulls. The two never
+communicate directly, and the registry is the handover point between them.
+Because every historical image is retained under its own commit hash, returning
+to a previous version requires no rebuild --- only a change of tag.
+
+\subsection{Kubernetes and Minikube --- the runtime}
+
+\textbf{What it does.} Kubernetes runs containers and keeps them running. Its
+controllers continuously compare the actual state of the cluster against the
+declared state and act to close the gap: restarting failed containers,
+replacing them during updates, and distributing traffic across healthy copies.
+
+\textbf{How it is used.} Minikube provides a genuine single-node cluster running
+inside Docker on a laptop. The application runs as two replicas so that one can
+be replaced while the other continues serving. The rolling update strategy sets
+\texttt{maxUnavailable: 0}, which combined with a readiness probe guarantees that
+a new container must report itself ready before an old one is removed. This is
+the mechanism behind the zero-downtime claim demonstrated in
+Section~\ref{sec:results}.
+
+\subsection{Helm --- declarative configuration}
+
+\textbf{What it does.} Helm renders Kubernetes manifests from templates and a
+values file, and packages them together as a versioned chart. One chart can
+therefore serve many environments by varying only its values.
+
+\textbf{How it is used.} The chart contains templates for the Deployment,
+Service, ConfigMap, HorizontalPodAutoscaler, Ingress and the Prometheus
+ServiceMonitor. A deployment reduces to changing one line --- the image tag ---
+which is precisely what the pipeline automates.
+
+A detail worth highlighting: the Deployment carries a checksum of the ConfigMap
+as an annotation. Changing a configuration value changes the checksum, which
+changes the pod template, which causes Kubernetes to roll the pods. Without this
+annotation a configuration change would be written but never take effect until
+the next unrelated restart.
+
+\begin{lstlisting}[caption={The annotation that makes configuration changes take
+effect immediately.}]
+annotations:
+  checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+\end{lstlisting}
+
+\subsection{ArgoCD --- continuous delivery}
+\label{sec:argocd}
+
+\textbf{What it does.} ArgoCD runs inside the cluster, watches a Git repository,
+and continuously reconciles the cluster against it. It pulls rather than being
+pushed to, and with self-healing enabled it reverts any change made directly to
+the cluster.
+
+\textbf{How it is used.} An Application resource points ArgoCD at the
+configuration repository, with automated synchronisation, pruning of removed
+resources, and self-healing all enabled. The polling interval was reduced from
+the default of three minutes to thirty seconds so that the behaviour is
+observable during a demonstration.
+
+The consequence is the one described in Section~\ref{sec:gitops}: because ArgoCD
+pulls, the CI pipeline requires no cluster credentials whatsoever. Nothing
+outside the cluster is able to change it.
+
+\subsection{Prometheus --- metric collection}
+
+\textbf{What it does.} Prometheus periodically retrieves metrics from configured
+targets and stores them as time series that can be queried and compared across
+any window. Within Kubernetes, the Prometheus Operator extends this with
+automatic discovery.
+
+\textbf{How it is used.} The application's metrics endpoint is scraped every ten
+seconds. Prometheus was never configured by hand: the Helm chart declares a
+ServiceMonitor resource, and the Operator translates it into scrape
+configuration. Adding a new service to monitoring is therefore a chart change
+rather than an operations task.
+
+One important implementation detail concerns labelling. Metrics are labelled
+with the \emph{route template} --- for example \texttt{/\{code\}} --- rather than
+the requested path. Labelling by path would create a distinct time series for
+every short code ever requested, a failure mode known as cardinality explosion,
+which exhausts the memory of the monitoring system.
+
+\subsection{Grafana --- visualisation}
+
+\textbf{What it does.} Grafana queries a data source such as Prometheus and
+renders the results as continuously refreshing charts, grouped into dashboards.
+
+\textbf{How it is used.} A single dashboard presents the RED signals: request
+rate, error percentage, traffic per endpoint, a breakdown of responses by status
+code, and latency percentiles. The dashboard is stored as a JSON file in the
+repository and loaded automatically, so it is version-controlled exactly like
+the application code.
+
+% =====================================================================
+\newpage
+\section{Implementation}
+
+\subsection{The application}
+
+The service comprises three modules. \texttt{main.py} declares the endpoints and
+the metrics middleware; \texttt{store.py} holds the URL mapping behind a small
+interface; \texttt{metrics.py} declares the Prometheus metric families.
+
+The separation of \texttt{store.py} is deliberate. Replacing the in-memory
+dictionary with Redis or Postgres would require changes to that file alone, as
+the API layer never touches storage directly.
+
+\begin{lstlisting}[caption={Deterministic short code generation.}]
+@staticmethod
+def _make_code(url: str) -> str:
+    """Same URL always gives the same code, so shortening is idempotent."""
+    digest = hashlib.sha256(url.encode("utf-8")).digest()
+    number = int.from_bytes(digest[:8], "big")
+    base = len(_ALPHABET)
+    code = ""
+    for _ in range(_CODE_LENGTH):
+        number, remainder = divmod(number, base)
+        code += _ALPHABET[remainder]
+    return code
+\end{lstlisting}
+
+The alphabet excludes visually ambiguous characters --- zero and capital O, one
+and lowercase L --- because short codes are read aloud and typed by hand.
+
+One ordering constraint in the routing deserves mention. The catch-all route
+\texttt{/\{code\}} is declared last in the file. FastAPI matches routes in
+declaration order, so declaring it earlier would cause it to shadow
+\texttt{/health} and \texttt{/metrics}, which would then be interpreted as short
+codes.
+
+\subsection{Testing}
+
+Each test receives a freshly cleared store through a fixture, so no test can be
+affected by another's state. The coverage threshold is configured in
+\texttt{pytest.ini} rather than passed on the command line, so that a local run
+and a pipeline run enforce the same standard.
+
+\subsection{Continuous integration}
+
+The workflow's correctness depends on two details that are easy to overlook.
+
+First, the repository name contains capital letters, and container registries
+reject these. The workflow lowercases it using a bash parameter expansion before
+constructing the image reference. This was identified before the first push and
+so never caused a failure.
+
+Second, the deploy job writes to a different repository than the one it runs in,
+which the default token does not permit. A fine-grained personal access token is
+stored as a secret \emph{in the repository where the workflow runs}, not in the
+repository it writes to --- a distinction that initially caused a failed run.
+
+\begin{lstlisting}[caption={The single line the deploy job rewrites.}]
+sed -i "s|^\( *tag: \).*|\1\"${NEW_TAG}\"|" helm/url-shortener/values.yaml
+\end{lstlisting}
+
+\subsection{Cluster provisioning}
+
+The cluster was created with Minikube using the Docker driver. ArgoCD was
+installed from its published manifests, and the monitoring stack from the
+\texttt{kube-prometheus-stack} Helm chart with a reduced values file sized for a
+laptop: alerting disabled, retention shortened, and scrape targets that do not
+exist on a single-node cluster switched off so that the target list reads clean.
+
+\subsection{Line endings}
+
+A \texttt{.gitattributes} file normalises line endings to LF for shell scripts,
+Dockerfiles, YAML and Python. Without it, files authored on Windows are
+committed with carriage returns, and a shell script so affected fails inside a
+Linux container with an error that names an interpreter which plainly exists.
+
+% =====================================================================
+\newpage
+\section{Testing and validation}
+
+\subsection{Unit testing}
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}llc@{}}
+\toprule
+\textbf{Test} & \textbf{Property verified} & \textbf{Result} \\
+\midrule
+\texttt{shorten\_returns\_a\_code}     & A valid URL yields a 7-character code & Pass \\
+\texttt{same\_url\_returns\_same\_code} & Shortening is idempotent              & Pass \\
+\texttt{valid\_code\_redirects}         & A known code returns 302 with Location & Pass \\
+\texttt{unknown\_code\_returns\_404}    & An unknown code is not found          & Pass \\
+\texttt{malformed\_url\_returns\_400}   & Non-HTTP input is rejected            & Pass \\
+\texttt{health\_and\_metrics}           & Operational endpoints respond         & Pass \\
+\bottomrule
+\end{tabular}
+\caption{Test suite. Six tests, 95\% statement coverage, against an enforced
+floor of 80\%.}
+\end{table}
+
+\subsection{Container verification}
+
+The image was built and run locally, and its health endpoint returned a response
+identical to that of the development server and, subsequently, to that of the
+pods in the cluster. This confirms the central claim of containerisation: one
+artefact, consistent behaviour.
+
+\subsection{Pipeline verification}
+\label{sec:pipeline-verification}
+
+The pipeline was verified in both directions, which is the only way to establish
+that a gate is a gate.
+
+A commit was pushed in which the status code for an unknown short code was
+changed from 404 to 500. This contradicts an existing assertion. The
+\texttt{test} job failed after fourteen seconds, and the \texttt{build} and
+\texttt{deploy} jobs did not execute at all --- they are absent from the run
+rather than marked as skipped. No image was produced, nothing was written to the
+configuration repository, and the cluster was entirely unaffected.
+
+The commit was then reverted. The pipeline completed in seventy-three seconds:
+tests passed, an image was built and published, and a commit authored by
+\texttt{github-actions[bot]} appeared in the configuration repository carrying
+the new tag. ArgoCD detected the change, synchronised, and the running pods were
+replaced.
+
+\subsection{Reconciliation and self-healing}
+
+Self-healing was verified by scaling the deployment to five replicas directly
+with \texttt{kubectl}. ArgoCD returned it to two within seconds, because the
+configuration repository specifies two. Deleting pods produced the same result:
+they returned immediately. The cluster cannot be made to diverge from its
+declaration by hand.
+
+\subsection{An unsound measurement, and its correction}
+
+An initial attempt to demonstrate zero-downtime deployment polled the service
+through \texttt{kubectl port-forward}. This measurement was invalid.
+\texttt{port-forward} establishes a tunnel to a single pod rather than to the
+Service; when that pod is replaced during a rolling update the tunnel closes,
+and the polling client records connection failures that no real client would
+have experienced.
+
+The measurement was replaced with a probe running as a pod inside the cluster,
+addressing the Service directly --- the same path taken by genuine traffic. This
+is the correct instrument for the claim, and it is reported as such.
+
+% =====================================================================
+\newpage
+\section{Results}
+\label{sec:results}
+
+\subsection{Demonstration against the stated objectives}
+
+\begin{table}[h]
+\centering\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}p{0.5cm}p{6.1cm}p{7.2cm}@{}}
+\toprule
+\textbf{\#} & \textbf{Objective} & \textbf{Evidence} \\
+\midrule
+1 & Web API with unit tests & FastAPI service; six tests; 95\% coverage \\
+2 & Dockerfile running identically & Multi-stage image; identical health response locally and in cluster \\
+3 & CI: push, test, build, publish & Three chained jobs; image published to GHCR per commit \\
+4 & Kubernetes cluster & Minikube, one node, two replicas, all pods healthy \\
+5 & Helm chart templates & Deployment, Service, ConfigMap, HPA, Ingress, ServiceMonitor \\
+6 & ArgoCD auto-deploying from Git & Application reports Synced and Healthy; self-heal verified \\
+7 & Prometheus and Grafana & Ten-second scrape; RED dashboard with five panels \\
+8 & Bad commit fails, fix auto-deploys & Red in 14\,s with build never run; fix deployed in 73\,s \\
+\bottomrule
+\end{tabular}
+\caption{Each objective and the evidence satisfying it.}
+\end{table}
+
+\subsection{Measured outcomes}
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Measurement} & \textbf{Value} \\
+\midrule
+Tests in suite                                  & 6 \\
+Statement coverage                              & 95\% \\
+Time for the pipeline to reject a bad commit    & 14 s \\
+Time from push to running in cluster            & $\approx$73 s \\
+ArgoCD reconciliation interval                  & 30 s \\
+Prometheus scrape interval                      & 10 s \\
+Cluster credentials held by the CI pipeline     & 0 \\
+Failed requests observed during a rolling update & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Measured characteristics of the delivered system.}
+\end{table}
+
+\subsection{Traceability}
+
+Each running pod can be traced to a single commit. The health endpoint reports
+the image tag it was built from, and that tag is the commit hash in the
+application repository. Given a running instance, the exact source that produced
+it can be identified without inspecting the cluster:
+
+\begin{lstlisting}
+{"status":"ok","version":"16e1ca4","urls_stored":0}
+\end{lstlisting}
+
+% =====================================================================
+\newpage
+\section{Discussion}
+
+\subsection{What the architecture achieves}
+
+The property that most distinguishes this system from a conventional automated
+deployment is the absence of cluster credentials in the pipeline. Because ArgoCD
+pulls, there is nothing for an attacker who compromises the CI system to steal
+that would grant access to the running environment. This is a security benefit
+obtained as a side effect of a structural choice, rather than by adding a
+control.
+
+The second benefit is that deployment history and source history are the same
+kind of object. A question such as ``what was running last Tuesday?'' is answered
+by reading a Git log rather than by consulting a separate deployment tool.
+
+\subsection{Difficulties encountered}
+
+Several problems arose during implementation, and the diagnoses are themselves
+results.
+
+\textbf{ArgoCD installation failure.} Applying the published manifests produced
+an error stating that a CustomResourceDefinition's annotations exceeded the
+maximum permitted size. The cause is that \texttt{kubectl apply} stores the
+entire previous configuration in an annotation, and the manifest exceeds the
+limit. Server-side apply avoids this by performing the merge on the API server.
+
+\textbf{Grafana terminated repeatedly.} Grafana was killed on startup under an
+initial memory limit of 256\,MiB, because it loads every provisioned dashboard
+into memory at start. The symptom was indirect: the Helm installation simply
+hung waiting for readiness. Raising the limit to 512\,MiB resolved it.
+
+\textbf{An empty dashboard.} The dashboard initially displayed no data despite
+Prometheus holding the metrics. The exported JSON contained a data source
+template variable with no value, so each panel queried a data source that did
+not exist. Removing the variable allowed the panels to fall back to the default
+data source.
+
+\textbf{Silently ignored ServiceMonitor.} The monitoring chart defaults to
+watching only ServiceMonitor resources carrying its own release label. Until
+\texttt{serviceMonitorSelectorNilUsesHelmValues} was set to false, the
+application's ServiceMonitor was ignored without any error being reported.
+
+\subsection{Limitations}
+\label{sec:limitations}
+
+The system is not production ready, and the gaps are known rather than
+discovered.
+
+\begin{itemize}[leftmargin=*,itemsep=4pt]
+  \item \term{Storage is in memory.} URLs are lost when a pod restarts and are
+        not shared between replicas. A code created on one replica returns 404 on
+        the other. This is masked during demonstration because a port-forward
+        connects to a single pod, but it is a genuine architectural defect. The
+        remedy is a shared store --- Redis or Postgres --- behind the existing
+        \texttt{store.py} interface.
+  \item \term{No transport security or authentication.} Traffic is unencrypted
+        and the API is open. A production deployment would require TLS
+        termination, authentication and per-client rate limiting.
+  \item \term{No high availability.} A single Minikube node is a single point of
+        failure regardless of the replica count.
+  \item \term{Infrastructure is not reproducible.} The cluster, ArgoCD and the
+        monitoring stack were installed by hand. The application is
+        reproducible; the platform beneath it is not. Terraform would close this
+        gap.
+  \item \term{No centralised logging.} Metrics answer whether something is
+        wrong; logs are needed to determine why. An aggregation system such as
+        Loki would complete the picture.
+\end{itemize}
+
+% =====================================================================
+\newpage
+\section{Future work}
+
+\begin{enumerate}[leftmargin=*,itemsep=5pt]
+  \item \textbf{Introduce a shared datastore.} Replacing the in-memory
+        dictionary with Redis would remove the most significant correctness
+        defect and make the replica count meaningful. The existing interface
+        means the change is confined to one module and its tests.
+  \item \textbf{Describe the infrastructure as code.} Expressing the cluster and
+        its installed components in Terraform would extend the project's central
+        principle --- declared state, automatically reconciled --- from the
+        application to the platform.
+  \item \textbf{Add log aggregation.} Shipping logs to Loki and presenting them
+        alongside the existing dashboards would allow an investigation to move
+        from a metric anomaly to the specific requests that caused it.
+  \item \textbf{Adopt progressive delivery.} Argo Rollouts would allow a new
+        version to receive a small share of traffic first, with automatic
+        rollback triggered by the error-rate metric already being collected.
+  \item \textbf{Harden the supply chain.} Scanning images for known
+        vulnerabilities and signing them would establish not only which commit
+        an image came from, but that it was produced by the expected pipeline.
+\end{enumerate}
+
+% =====================================================================
+\section{Conclusion}
+
+This project set out to build a system in which deploying software is a
+consequence of committing it. That objective was met, and verified in the only
+way that establishes anything about a gate: by deliberately pushing code that
+should not pass, and confirming that it did not.
+
+Ten tools were used, and each addresses a specific failure of manual
+deployment. FastAPI and pytest make correctness checkable. Docker makes the
+tested artefact and the running artefact the same thing. GitHub Actions makes
+the check automatic rather than remembered. The registry makes every version
+retrievable. Kubernetes and Helm make the running state declared rather than
+assembled. ArgoCD makes the declaration authoritative, and removes the need for
+the pipeline to hold any cluster credentials at all. Prometheus and Grafana make
+the result measurable instead of merely assumed.
+
+The most valuable outcome was not the speed of the pipeline. A practised
+engineer could deploy this application by hand in less than ninety seconds. The
+value is consistency: every manual step that was removed is a step that can no
+longer be forgotten, performed differently on a second occasion, or skipped at
+the end of a long day. The pipeline is not faster than a person. It is the same
+every time, and it does not get tired.
+
+Equally, the exercise clarified where the system stops being adequate. Storage
+held in memory, infrastructure provisioned by hand, and the absence of transport
+security are real limitations rather than theoretical ones. Identifying them
+precisely, and knowing what each would require to resolve, is itself a result of
+having built the system rather than merely read about it.
+
+% =====================================================================
+\newpage
+\begin{thebibliography}{99}
+\small
+
+\bibitem{k8s} The Kubernetes Authors.
+\newblock \emph{Kubernetes Documentation: Concepts}.
+\newblock \url{https://kubernetes.io/docs/concepts/}
+
+\bibitem{argo} Argo Project.
+\newblock \emph{Argo CD --- Declarative GitOps for Kubernetes}.
+\newblock \url{https://argo-cd.readthedocs.io/}
+
+\bibitem{opengitops} OpenGitOps Working Group.
+\newblock \emph{GitOps Principles, Version 1.0.0}.
+\newblock \url{https://opengitops.dev/}
+
+\bibitem{helm} Helm Authors.
+\newblock \emph{Helm Documentation: Charts}.
+\newblock \url{https://helm.sh/docs/topics/charts/}
+
+\bibitem{prom} Prometheus Authors.
+\newblock \emph{Prometheus Documentation: Instrumenting and Naming}.
+\newblock \url{https://prometheus.io/docs/practices/naming/}
+
+\bibitem{red} T. Wilkie.
+\newblock \emph{The RED Method: Key Metrics for Microservices Architecture}.
+\newblock Weaveworks, 2018.
+
+\bibitem{fastapi} S. Ram\'irez.
+\newblock \emph{FastAPI Documentation}.
+\newblock \url{https://fastapi.tiangolo.com/}
+
+\bibitem{docker} Docker Inc.
+\newblock \emph{Best Practices for Writing Dockerfiles}.
+\newblock \url{https://docs.docker.com/develop/develop-images/dockerfile_best-practices/}
+
+\bibitem{accelerate} N. Forsgren, J. Humble and G. Kim.
+\newblock \emph{Accelerate: The Science of Lean Software and DevOps}.
+\newblock IT Revolution Press, 2018.
+
+\bibitem{cd} J. Humble and D. Farley.
+\newblock \emph{Continuous Delivery: Reliable Software Releases through Build,
+Test, and Deployment Automation}.
+\newblock Addison-Wesley, 2010.
+
+\end{thebibliography}
+
+\end{document}
